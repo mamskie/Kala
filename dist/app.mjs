@@ -981,11 +981,12 @@ function watchOwnerAccess(owner) {
     }
     for (const request of requests) {
       const row = document.createElement("li");
+      const denied = request.status === "denied";
       const approved = request.status === "approved";
-      row.textContent = request.name + (approved ? " · Disetujui " : " · Menunggu ");
+      row.textContent = request.name + (approved ? " · Disetujui " : denied ? " · Ditolak " : " · Menunggu ");
       const actions = approved
         ? [["Cabut akses", cloud.removeAccess]]
-        : [["Setujui", cloud.approveAccess], ["Tolak", cloud.removeAccess]];
+        : denied ? [["Setujui", cloud.approveAccess]] : [["Setujui", cloud.approveAccess], ["Tolak", cloud.removeAccess]];
       for (const [label, action] of actions) {
         const button = document.createElement("button");
         button.type = "button";
@@ -1090,7 +1091,7 @@ function loadVisitor(account) {
     currentAccess = state;
     $("askAccess").hidden = Boolean(state);
     $("accessStatus").textContent = state === "approved" ? "Akses foto privat disetujui."
-      : state === "pending" ? "Permintaan akses menunggu persetujuan." : "";
+      : state === "pending" ? "Permintaan akses menunggu persetujuan." : state === "denied" ? "Akses ditolak atau dicabut." : "";
   }, () => { if (generation === sessionId) $("accessStatus").textContent = "Status akses gagal dimuat."; });
   $("askAccess").onclick = async () => {
     const button = $("askAccess");

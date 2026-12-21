@@ -50,7 +50,7 @@ export async function connect() {
       });
     },
     approveAccess: (uid, viewer) => db.updateDoc(accessRef(uid, viewer), {status: "approved"}),
-    removeAccess: (uid, viewer) => db.deleteDoc(accessRef(uid, viewer)),
+    removeAccess: (uid, viewer) => db.updateDoc(accessRef(uid, viewer), {status: "denied"}),
     watchGalleryPhotos(uid, publicOnly, onPhotos, onError) {
       const photos = photoList(uid);
       const query = publicOnly ? db.query(photos, db.where("visibility", "==", "public")) : photos;
@@ -68,16 +68,19 @@ export async function connect() {
     },
     updatePhoto: (uid, id, changes) => db.updateDoc(db.doc(photoList(uid), id), changes),
     async movePhoto(uid, id, restore) {
+      if (restore) {
+        const result = await fetch("/api/photo?" + new URLSearchParams({restore:id}), {
+          method:"POST", headers:{Authorization:await authorization(uid)},
+        });
+        if (!result.ok) throw Error("Pemulihan gagal.");
+        return;
+      }
       const active = db.doc(photoList(uid), id);
-      const deleted = db.doc(trashList(uid), id);
-      const from = restore ? deleted : active;
-      const to = restore ? active : deleted;
       await db.runTransaction(database, async transaction => {
-        const photo = (await transaction.get(from)).data();
+        const photo = (await transaction.get(active)).data();
         if (!photo) throw new Error("Foto tidak ditemukan.");
-        const {deletedAt, ...details} = photo;
-        transaction.set(to, restore ? details : {...details, deletedAt: db.serverTimestamp()});
-        transaction.delete(from);
+        transaction.set(db.doc(trashList(uid), id), {...photo, deletedAt: db.serverTimestamp()});
+        transaction.delete(active);
       });
     },
     async save(uid, region, blob, date) {

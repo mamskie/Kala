@@ -1,3 +1,5 @@
+import { database } from "../lib/store.mjs";
+import { activate } from "../lib/limits.mjs";
 import { randomUUID } from "node:crypto";
 import { del, get, put } from "@vercel/blob";
 import { createRemoteJWKSet, jwtVerify } from "jose";
@@ -29,6 +31,12 @@ async function firebaseUser(token) {
 }
 
 async function upload(request, params, uid, authorization) {
+  if (params.has("restore")) {
+    const id = params.get("restore");
+    if (!validId(id)) return error("ID tidak valid.",400);
+    const status = await activate(database(), uid, id, null);
+    return status === 200 ? Response.json({id}) : error("Foto tidak dapat dipulihkan.", status);
+  }
   const region = params.get("region") || "";
   const date = params.get("date") || "";
   if (region.length > 160 || !region.includes("/") || (date && !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
@@ -41,6 +49,8 @@ async function upload(request, params, uid, authorization) {
   const png = bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"));
   if (!webp && !png) return error("Gunakan foto WebP atau PNG.", 415);
 
+  const reserved = await activate(database(), uid, null, true);
+  if (reserved !== 200) return error("Batas 10 unggahan per hari atau 100 foto aktif.", reserved);
   const id = randomUUID();
   const created = Date.now();
   const blob = await put(blobPath(uid, id), bytes, {
@@ -48,18 +58,10 @@ async function upload(request, params, uid, authorization) {
     addRandomSuffix: false,
     contentType: webp ? "image/webp" : "image/png",
   });
-  const saved = await fetch(firestore + photoPath(uid, id) + "?currentDocument.exists=false", {
-    method: "PATCH",
-    headers: { Authorization: authorization, "Content-Type": "application/json" },
-    body: JSON.stringify({ fields: {
-      region: { stringValue: region },
-      date: { stringValue: date },
-      created: { integerValue: String(created) },
-    } }),
-  });
-  if (!saved.ok) {
-    if (saved.status >= 400 && saved.status < 500) await del(blob.url).catch(() => {});
-    return error("Data foto gagal disimpan.", 502);
+  const status = await activate(database(), uid, id, {region, date, created});
+  if (status !== 200) {
+    await del(blob.url);
+    return error("Album penuh.", status);
   }
   return Response.json({ id, region, date, created }, { status: 201, headers: noCache });
 }

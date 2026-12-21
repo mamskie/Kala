@@ -17,3 +17,19 @@ test("public regions ignore private, unset and legacy data", async () => {
   await photos.doc("shown").update({visibility:"private"});
   assert.deepEqual(await publicRegions(db,"test"),[]);
 });
+
+import { activate } from "../lib/limits.mjs";
+test("daily slots and active limit including restore", async () => {
+  const uid = "limits" + Date.now();
+  const reserve = () => activate(db,uid,null,true);
+  for (let i=0; i<10; i++) assert.equal(await reserve(),200);
+  assert.equal(await reserve(),429);
+  const owner = db.doc("profiles/"+uid);
+  const batch = db.batch();
+  for (let i=0; i<100; i++) batch.set(owner.collection("photos").doc(String(i)),{created:i});
+  batch.set(owner.collection("trashedPhotos").doc("old"),{deletedAt:new Date(),created:1});
+  await batch.commit();
+  assert.equal(await activate(db,uid,"old",null),409);
+  await owner.collection("photos").doc("0").delete();
+  assert.equal(await activate(db,uid,"old",null),200);
+});

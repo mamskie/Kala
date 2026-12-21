@@ -1,7 +1,7 @@
 // npm install --no-save firebase @firebase/rules-unit-testing
 // firebase emulators:exec --project demo-kala --only firestore 'node tests/rules.mjs'
 import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, writeBatch, collection, query, where, getDocs } from "firebase/firestore";
+import { serverTimestamp, updateDoc, doc, getDoc, setDoc, writeBatch, collection, query, where, getDocs } from "firebase/firestore";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 const env = await initializeTestEnvironment({projectId:"demo-kala", firestore:{rules:readFileSync("firestore.rules","utf8")}});
@@ -42,5 +42,21 @@ try {
   await assertSucceeds(remove("author",[ids[0]],1));
   await assertSucceeds(remove("owner",[ids[1]],0));
   assert.equal((await getDoc(doc(db("owner"),stats))).data().comments,0);
+  const author = db("author");
+  function comment(id, comments) {
+    const batch = writeBatch(author);
+    batch.set(doc(author,stats+"/messages/"+id),{author:"author",name:"Pengunjung",text:"test",createdAt:serverTimestamp()});
+    batch.set(doc(author,stats+"/cooldowns/author"),{at:serverTimestamp()});
+    batch.update(doc(author,stats),{comments,lastComment:id});
+    return batch.commit();
+  }
+  await assertSucceeds(comment(ids[0],1));
+  await assertFails(comment(ids[1],2));
+  const access = "profiles/owner/access/author";
+  const ask = () => setDoc(doc(author,access),{name:"Pengunjung",status:"pending",requestedAt:serverTimestamp()});
+  await assertSucceeds(ask());
+  await assertSucceeds(updateDoc(doc(db("owner"),access),{status:"denied"}));
+  await assertFails(ask());
+  await assertSucceeds(updateDoc(doc(db("owner"),access),{status:"approved"}));
   console.log("PASS access and moderation");
 } finally { await env.cleanup(); }

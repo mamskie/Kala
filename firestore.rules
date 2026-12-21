@@ -69,6 +69,9 @@ service cloud.firestore {
                 && !existsAfter(commentPath(uid, next.lastComment)))))
         );
     }
+    function cooldown(uid) {
+      return /databases/$(database)/documents/gallerySocial/$(uid)/cooldowns/$(request.auth.uid);
+    }
     match /gallerySocial/{uid} {
       allow get: if socialAccess(uid);
       allow create, update: if socialAccess(uid) && validTotals(uid, request.resource.data);
@@ -78,6 +81,12 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['createdAt'])
           && request.resource.data.createdAt == request.time && delta(uid, kind, 1);
         allow delete: if kind == 'likes' && owner(actor) && socialAccess(uid) && delta(uid, kind, -1);
+      }
+      match /cooldowns/{actor} {
+        allow create, update: if owner(actor) && socialAccess(uid)
+          && request.resource.data.keys().hasOnly(['at'])
+          && request.resource.data.at == request.time
+          && (resource == null || resource.data.at + duration.value(30, 's') <= request.time);
       }
       match /messages/{id} {
         allow delete: if socialAccess(uid) && (owner(uid) || owner(resource.data.author))
@@ -91,6 +100,7 @@ service cloud.firestore {
           && request.resource.data.text is string && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 500
           && request.resource.data.createdAt == request.time
+          && getAfter(cooldown(uid)).data.at == request.time
           && delta(uid, 'comments', 1) && getAfter(statsPath(uid)).data.lastComment == id;
       }
     }
@@ -113,31 +123,28 @@ service cloud.firestore {
           && request.resource.data.name is string && request.resource.data.name.size() <= 256
           && request.resource.data.status == 'pending'
           && request.resource.data.requestedAt == request.time;
-        allow update: if owner(uid) && resource.data.status == 'pending'
-          && request.resource.data.status == 'approved'
+        allow update: if owner(uid) && (
+            (resource.data.status in ['pending','denied'] && request.resource.data.status == 'approved')
+            || (resource.data.status in ['pending','approved'] && request.resource.data.status == 'denied'))
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
-        allow delete: if owner(uid);
+
       }
       match /photos/{photo} {
         allow delete: if owner(uid)
           && getAfter(/databases/$(database)/documents/profiles/$(uid)/trashedPhotos/$(photo)).data.deletedAt == request.time;
         allow read: if owner(uid) || (request.auth != null && shared(uid) && (resource.data.visibility == 'public' || approved(uid)));
-        allow create: if owner(uid) && validPhoto(request.resource.data)
-          && request.resource.data.keys().hasOnly(['region','created','caption','people','date','coverAt','visibility'])
-          && (!exists(/databases/$(database)/documents/profiles/$(uid)/trashedPhotos/$(photo))
-            || get(/databases/$(database)/documents/profiles/$(uid)/trashedPhotos/$(photo)).data.deletedAt
-              + duration.value(30, 'd') > request.time);
+        // Only the quota transaction can activate a photo.
         allow update: if owner(uid) && validPhoto(request.resource.data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['caption','people','date','coverAt','visibility']);
       }
       match /trashedPhotos/{photo} {
         allow read: if owner(uid);
-        allow delete: if owner(uid)
-          && resource.data.deletedAt + duration.value(30, 'd') > request.time
-          && existsAfter(/databases/$(database)/documents/profiles/$(uid)/photos/$(photo));
         allow create: if owner(uid) && validPhoto(request.resource.data)
           && request.resource.data.keys().hasOnly(['region','created','caption','people','date','coverAt','visibility','deletedAt'])
-          && request.resource.data.deletedAt == request.time;
+          && request.resource.data.deletedAt == request.time
+          && !existsAfter(/databases/$(database)/documents/profiles/$(uid)/photos/$(photo))
+          && request.resource.data.diff(get(/databases/$(database)/documents/profiles/$(uid)/photos/$(photo)).data)
+            .affectedKeys().hasOnly(['deletedAt']);
       }
     }
     // Legacy galleryMaps contain private locations. No client access.

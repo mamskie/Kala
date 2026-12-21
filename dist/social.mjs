@@ -18,6 +18,7 @@ export function gallerySocial(db, database, session) {
         if (desired) tx.set(event, { createdAt: db.serverTimestamp() });
         else tx.delete(event);
       } else {
+        tx.set(member(uid, "cooldowns", account.uid), { at: db.serverTimestamp() });
         tx.set(event, { author: account.uid, name, text, createdAt: db.serverTimestamp() });
         current.lastComment = event.id;
       }
