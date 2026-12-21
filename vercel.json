@@ -21,5 +21,8 @@
         }
       ]
     }
-  ]
+  ],
+  "functions": {
+    "api/photo.mjs": { "includeFiles": "dist/regions.json" }
+  }
 }
