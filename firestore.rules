@@ -60,10 +60,12 @@ service cloud.firestore {
             && ((next.likes == previous.likes + 1 && !exists(like) && existsAfter(like))
               || (next.likes == previous.likes - 1 && exists(like) && !existsAfter(like))))
           || (next.diff(previous).affectedKeys().hasOnly(['comments','lastComment'])
-            && next.comments == previous.comments + 1
             && next.lastComment.matches('^[A-Za-z0-9]{20}$')
-            && !exists(commentPath(uid, next.lastComment))
+            && ((next.comments == previous.comments + 1 && !exists(commentPath(uid, next.lastComment))
             && getAfter(commentPath(uid, next.lastComment)).data.author == request.auth.uid)
+              || (next.comments == previous.comments - 1
+                && exists(commentPath(uid, next.lastComment))
+                && !existsAfter(commentPath(uid, next.lastComment)))))
         );
     }
     match /gallerySocial/{uid} {
@@ -77,6 +79,8 @@ service cloud.firestore {
         allow delete: if kind == 'likes' && owner(actor) && socialAccess(uid) && delta(uid, kind, -1);
       }
       match /messages/{id} {
+        allow delete: if socialAccess(uid) && (owner(uid) || owner(resource.data.author))
+          && delta(uid, 'comments', -1) && getAfter(statsPath(uid)).data.lastComment == id;
         allow read: if socialAccess(uid);
         allow create: if socialAccess(uid)
           && request.resource.data.keys().hasOnly(['author','name','text','createdAt'])

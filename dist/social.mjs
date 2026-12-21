@@ -30,12 +30,21 @@ export function gallerySocial(db, database, session) {
     view: uid => change(uid, "views", true),
     like: (uid, desired) => change(uid, "likes", desired),
     comment: (uid, text) => change(uid, "comments", true, text),
+    removeComment(uid, id) {
+      const message = db.doc(messages(uid), id);
+      return db.runTransaction(database, async tx => {
+        if (!(await tx.get(message)).exists()) return;
+        const totals = (await tx.get(stats(uid))).data();
+        tx.delete(message);
+        tx.update(stats(uid), { comments: totals.comments - 1, lastComment: id });
+      });
+    },
     watch(uid, actor, render, onError) {
       const stop = [
         db.onSnapshot(stats(uid), snapshot => render({ totals: snapshot.data() ?? empty }), onError),
         db.onSnapshot(member(uid, "likes", actor), snapshot => render({ liked: snapshot.exists() }), onError),
         db.onSnapshot(db.query(messages(uid), db.orderBy("createdAt", "desc"), db.limit(20)),
-          snapshot => render({ messages: snapshot.docs.map(doc => doc.data()) }), onError),
+          snapshot => render({ messages: snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id })) }), onError),
       ];
       return () => stop.forEach(unsubscribe => unsubscribe());
     },

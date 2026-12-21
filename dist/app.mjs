@@ -927,6 +927,21 @@ function connectSocial(account, galleryUid, countView = false) {
         author.textContent = comment.name;
         body.textContent = comment.text;
         item.append(author, body);
+        if (account.uid === galleryUid || account.uid === comment.author) {
+          const remove = document.createElement("button");
+          remove.textContent = "Hapus";
+          remove.type = "button";
+          remove.onclick = async () => {
+            if (!confirm("Hapus komentar ini?")) return;
+            remove.disabled = true;
+            try { await cloud.social.removeComment(galleryUid, comment.id); }
+            catch {
+              remove.disabled = false;
+              $("socialStatus").textContent = "Komentar gagal dihapus.";
+            }
+          };
+          item.append(remove);
+        }
         $("commentList").append(item);
       }
     }
