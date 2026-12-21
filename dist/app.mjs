@@ -1,3 +1,6 @@
+import { photoCache } from "./photo-cache.mjs";
+const downloads = photoCache();
+const cacheKey = photo => JSON.stringify([uid,photo.id,photo.visibility]);
 import { firebaseConfig, galleryDomain } from "./firebase-config.mjs";
 import { connect } from "./cloud.mjs";
 import { retention, memoryDay, memoryLabel, lastYearDay, validSlug } from "./memory.mjs";
@@ -48,7 +51,6 @@ let trashRecords = [];
 let slugCheck = 0;
 let stopSocial;
 let stopOwnerRequests;
-let stopMapSync;
 let stopVisitorAccess;
 let stopVisitorPhotos;
 const guestMap = () => Boolean(publicSlug && !user);
@@ -89,6 +91,7 @@ async function localPhotos(record, removeId) {
 
 function setView(next) {
   const [x, y, w, h] = next;
+  if (w > 1600) loadWorld();
   const [west, north] = project(-180, 90);
   const [east, south] = project(180, -90);
   const clamp = (position, length, start, end) => length >= end - start
@@ -239,9 +242,21 @@ function updatePhotoInfo(photo) {
   $("memoryStatus").textContent = "";
 }
 
+function fetchPhoto(photo) {
+  const owner = uid;
+  return downloads.get(cacheKey(photo), () => cloud.photo(owner, photo.id, publicSlug));
+}
+
+// Prefetch a small window and keep DOM insertion in album order.
+function warm(photos,index) {
+  for (const photo of photos.slice(index,index+3)) {
+    if (!photo.blob) fetchPhoto(photo).catch(() => {});
+  }
+}
+
 async function photoUrl(photo) {
   let blob = photo.blob;
-  if (!blob) blob = await cloud.photo(uid, photo.id, publicSlug);
+  if (!blob) blob = await fetchPhoto(photo);
   return URL.createObjectURL(blob);
 }
 
@@ -265,6 +280,7 @@ function drawPins(grouped) {
 }
 
 async function render() {
+  downloads.retain(new Set(records.map(cacheKey)));
   const generation = ++renderId;
   if (mapOnly || guestMap()) {
     for (const [id, {path, locked}] of regions) {
@@ -343,7 +359,10 @@ async function render() {
   $("dropHint").hidden = $("add").hidden;
   if (wallMode || recapMode) {
     if (!activeRecords.length) $("wall").textContent = recapMode ? "Papan kenangan masih kosong." : "Belum ada foto pada periode ini.";
-    for (const photo of [...activeRecords].sort((a, b) => memoryDay(b).localeCompare(memoryDay(a)))) {
+    const sorted = [...activeRecords].sort((a, b) => memoryDay(b).localeCompare(memoryDay(a)));
+    for (const [index, photo] of sorted.entries()) {
+      if (generation !== renderId) return;
+      warm(sorted,index);
       try {
         const url = await photoUrl(photo);
         if (generation !== renderId) { URL.revokeObjectURL(url); return; }
@@ -351,6 +370,7 @@ async function render() {
         const card = document.createElement("button");
         const image = new Image();
         const caption = document.createElement("span");
+        image.decoding = "async";
         image.src = url;
         image.alt = regions.get(photo.region).name;
         image.loading = "lazy";
@@ -389,12 +409,16 @@ async function render() {
     ? place.province + " · " + (photos.length ? photos.length + " foto" : "Belum ada foto")
     : "Klik wilayah di peta atau cari namanya untuk membuka album.";
   for (const [index, photo] of photos.entries()) {
+    if (generation !== renderId) return;
+    warm(photos,index);
     try {
       const url = await photoUrl(photo);
       if (generation !== renderId) { URL.revokeObjectURL(url); return; }
       photoUrls.add(url);
       const button = document.createElement("button");
       const image = new Image();
+      image.loading = "lazy";
+      image.decoding = "async";
       image.src = url;
       image.alt = "Foto kenangan di " + place.name;
       button.append(image);
@@ -411,6 +435,8 @@ async function render() {
       albumTrack.append(button);
       const thumb = document.createElement("button");
       const thumbnail = new Image();
+      thumbnail.loading = "lazy";
+      thumbnail.decoding = "async";
       thumbnail.src = url;
       thumbnail.alt = "Ke foto " + (index + 1);
       const position = albumTrack.children.length - 1;
@@ -426,6 +452,7 @@ async function render() {
 
 $("search").oninput = () => {
   const query = $("search").value.trim().toLowerCase();
+  if (query) loadWorld();
   const list = $("results");
   list.replaceChildren();
   if (!query) return;
@@ -485,7 +512,7 @@ $("randomPhoto").onclick = async () => {
   const generation = sessionId;
   try {
     const url = await photoUrl(photo);
-    if (generation !== sessionId || $("viewer").open) { URL.revokeObjectURL(url); return; }
+    if (generation !== sessionId || !records.includes(photo) || $("viewer").open) { URL.revokeObjectURL(url); return; }
     showPhoto(photo, url);
   } catch { message("Foto gagal dibuka."); }
 };
@@ -671,14 +698,14 @@ $("slug").oninput = async () => {
   } catch { /* The transaction remains the final availability check. */ }
 };
 $("share").onclick = () => {
-  const marked = [...new Set(filteredPhotos().map(photo => photo.region))]
+  const marked = [...new Set(filteredPhotos().filter(photo => demo || photo.visibility === "public").map(photo => photo.region))]
     .filter(id => regions.has(id) && !regions.get(id).locked);
   const link = new URL("/", location.origin);
   link.searchParams.set("peta", "1");
   link.hash = encodeURIComponent(JSON.stringify(marked));
   $("mapShareLink").value = link.href;
   $("previewMap").href = link.href;
-  $("mapShareStatus").textContent = "Tautan menyimpan wilayah yang ditandai. Akses mengikuti izin situs.";
+  $("mapShareStatus").textContent = "Tautan hanya menyimpan wilayah foto publik. Akses mengikuti izin situs.";
   $("shareError").textContent = demo ? "Berbagi publik memerlukan Firebase dan hosting publik. Subdomain juga memerlukan domain induk."
     : !uid ? "Masuk dengan Google untuk menerbitkan galeri."
     : !galleryDomain ? "Tautan biasa tersedia. Subdomain menunggu konfigurasi domain induk." : "";
@@ -836,11 +863,11 @@ $("publishForm").onsubmit = event => {
 $("unpublish").onclick = () => publish(null);
 
 async function loadAccount(account) {
+  downloads.clear();
   const generation = ++sessionId;
   user = account;
   uid = undefined;
   profile = undefined;
-  stopMapSync?.();
   watchOwnerAccess(null);
   connectSocial(null, null);
   records = [];
@@ -859,9 +886,6 @@ async function loadAccount(account) {
     profile = nextProfile;
     connectSocial(account, nextProfile?.slug ? uid : null);
     watchOwnerAccess(nextProfile?.slug ? uid : null);
-    stopMapSync = cloud.syncRegions(uid, () => {
-      if (generation === sessionId) message("Penanda peta gagal disinkronkan.");
-    });
     message("");
     render();
   } catch {
@@ -927,6 +951,21 @@ function connectSocial(account, galleryUid, countView = false) {
         author.textContent = comment.name;
         body.textContent = comment.text;
         item.append(author, body);
+        if (account.uid === galleryUid || account.uid === comment.author) {
+          const remove = document.createElement("button");
+          remove.textContent = "Hapus";
+          remove.type = "button";
+          remove.onclick = async () => {
+            if (!confirm("Hapus komentar ini?")) return;
+            remove.disabled = true;
+            try { await cloud.social.removeComment(galleryUid, comment.id); }
+            catch {
+              remove.disabled = false;
+              $("socialStatus").textContent = "Komentar gagal dihapus.";
+            }
+          };
+          item.append(remove);
+        }
         $("commentList").append(item);
       }
     }
@@ -971,11 +1010,12 @@ function watchOwnerAccess(owner) {
     }
     for (const request of requests) {
       const row = document.createElement("li");
+      const denied = request.status === "denied";
       const approved = request.status === "approved";
-      row.textContent = request.name + (approved ? " · Disetujui " : " · Menunggu ");
+      row.textContent = request.name + (approved ? " · Disetujui " : denied ? " · Ditolak " : " · Menunggu ");
       const actions = approved
         ? [["Cabut akses", cloud.removeAccess]]
-        : [["Setujui", cloud.approveAccess], ["Tolak", cloud.removeAccess]];
+        : denied ? [["Setujui", cloud.approveAccess]] : [["Setujui", cloud.approveAccess], ["Tolak", cloud.removeAccess]];
       for (const [label, action] of actions) {
         const button = document.createElement("button");
         button.type = "button";
@@ -997,7 +1037,22 @@ function watchOwnerAccess(owner) {
 }
 
 function loadVisitor(account) {
+  downloads.clear();
   const generation = ++sessionId;
+  sharedRegions.clear();
+  if (!account && uid) {
+    fetch("/api/regions?gallery=" + encodeURIComponent(publicSlug), { cache: "no-store" })
+      .then(response => {
+        if (!response.ok) throw Error();
+        return response.json();
+      }).then(values => {
+        if (generation !== sessionId) return;
+        sharedRegions = new Set(values);
+        render();
+      }).catch(() => {
+        if (generation === sessionId) message("Penanda wilayah galeri gagal dimuat.");
+      });
+  }
   stopVisitorAccess?.();
   stopVisitorPhotos?.();
   user = account;
@@ -1066,7 +1121,7 @@ function loadVisitor(account) {
     currentAccess = state;
     $("askAccess").hidden = Boolean(state);
     $("accessStatus").textContent = state === "approved" ? "Akses foto privat disetujui."
-      : state === "pending" ? "Permintaan akses menunggu persetujuan." : "";
+      : state === "pending" ? "Permintaan akses menunggu persetujuan." : state === "denied" ? "Akses ditolak atau dicabut." : "";
   }, () => { if (generation === sessionId) $("accessStatus").textContent = "Status akses gagal dimuat."; });
   $("askAccess").onclick = async () => {
     const button = $("askAccess");
@@ -1076,6 +1131,17 @@ function loadVisitor(account) {
       if (generation === sessionId) $("accessStatus").textContent = "Permintaan akses gagal dikirim.";
     } finally { button.disabled = false; }
   };
+}
+
+let worldRequest;
+function loadWorld() {
+  worldRequest ??= fetch("/world.json").then(response => {
+    if (!response.ok) throw new Error("Peta dunia gagal dimuat");
+    return response.json();
+  }).then(data => {
+    draw(data, true);
+    if ($("search").value) $("search").oninput();
+  }).catch(error => { worldRequest = null; console.error(error); });
 }
 
 async function start() {
@@ -1099,13 +1165,6 @@ async function start() {
     $("mapLoading").classList.add("map-loading-failed");
     $("mapLoadingText").textContent = "Peta gagal dimuat. Muat ulang halaman untuk mencoba lagi.";
   });
-  fetch("/world.json").then(response => {
-    if (!response.ok) throw new Error("Peta dunia gagal dimuat");
-    return response.json();
-  }).then(data => {
-    draw(data, true);
-    if ($("search").value) $("search").oninput();
-  }).catch(error => console.error(error));
   if (mapOnly) return;
   if (demo) {
     message("Mode demo · Foto disimpan di browser ini.");
@@ -1123,10 +1182,6 @@ async function start() {
   if (!publicSlug) { cloud.subscribe(loadAccount); return; }
   uid = slugPattern.test(publicSlug) ? await cloud.gallery(publicSlug) : undefined;
   if (!uid) { message("Galeri ini tidak ditemukan atau sudah dijadikan privat."); return; }
-  cloud.watchRegions(uid, values => {
-    sharedRegions = new Set(values.filter(region => typeof region === "string"));
-    render();
-  }, () => message("Penanda wilayah galeri gagal dimuat."));
   cloud.subscribe(loadVisitor);
 }
 

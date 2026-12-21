@@ -13,7 +13,6 @@ export async function connect() {
   const slugRef = slug => db.doc(database, "galleries", slug);
   const photoList = uid => db.collection(database, "profiles", uid, "photos");
   const trashList = uid => db.collection(database, "profiles", uid, "trashedPhotos");
-  const mapRef = uid => db.doc(database, "galleryMaps", uid);
   const accessList = uid => db.collection(profileRef(uid), "access");
   const accessRef = (uid, viewer) => db.doc(accessList(uid), viewer);
 
@@ -36,23 +35,6 @@ export async function connect() {
     async gallery(slug) {
       return (await db.getDoc(slugRef(slug))).data()?.uid;
     },
-    watchRegions(uid, onRegions, onError) {
-      return db.onSnapshot(mapRef(uid), snapshot => onRegions(snapshot.data()?.regions || []), onError);
-    },
-    syncRegions(uid, onError) {
-      let previous;
-      return db.onSnapshot(photoList(uid), {includeMetadataChanges: true}, snapshot => {
-        if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
-        const regions = [...new Set(snapshot.docs.map(photo => photo.data().region))].sort().slice(0, 119);
-        const serialized = JSON.stringify(regions);
-        if (serialized === previous) return;
-        previous = serialized;
-        db.setDoc(mapRef(uid), {regions}).catch(error => {
-          if (previous === serialized) previous = undefined;
-          onError(error);
-        });
-      }, onError);
-    },
     watchAccess: (uid, viewer, onAccess, onError) =>
       db.onSnapshot(accessRef(uid, viewer), {includeMetadataChanges: true}, snapshot => {
         if (!snapshot.metadata.fromCache) onAccess(snapshot.data()?.status);
@@ -68,7 +50,7 @@ export async function connect() {
       });
     },
     approveAccess: (uid, viewer) => db.updateDoc(accessRef(uid, viewer), {status: "approved"}),
-    removeAccess: (uid, viewer) => db.deleteDoc(accessRef(uid, viewer)),
+    removeAccess: (uid, viewer) => db.updateDoc(accessRef(uid, viewer), {status: "denied"}),
     watchGalleryPhotos(uid, publicOnly, onPhotos, onError) {
       const photos = photoList(uid);
       const query = publicOnly ? db.query(photos, db.where("visibility", "==", "public")) : photos;
@@ -86,16 +68,19 @@ export async function connect() {
     },
     updatePhoto: (uid, id, changes) => db.updateDoc(db.doc(photoList(uid), id), changes),
     async movePhoto(uid, id, restore) {
+      if (restore) {
+        const result = await fetch("/api/photo?" + new URLSearchParams({restore:id}), {
+          method:"POST", headers:{Authorization:await authorization(uid)},
+        });
+        if (!result.ok) throw Error("Pemulihan gagal.");
+        return;
+      }
       const active = db.doc(photoList(uid), id);
-      const deleted = db.doc(trashList(uid), id);
-      const from = restore ? deleted : active;
-      const to = restore ? active : deleted;
       await db.runTransaction(database, async transaction => {
-        const photo = (await transaction.get(from)).data();
+        const photo = (await transaction.get(active)).data();
         if (!photo) throw new Error("Foto tidak ditemukan.");
-        const {deletedAt, ...details} = photo;
-        transaction.set(to, restore ? details : {...details, deletedAt: db.serverTimestamp()});
-        transaction.delete(from);
+        transaction.set(db.doc(trashList(uid), id), {...photo, deletedAt: db.serverTimestamp()});
+        transaction.delete(active);
       });
     },
     async save(uid, region, blob, date) {

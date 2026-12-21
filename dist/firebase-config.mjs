@@ -6,5 +6,7 @@ export const firebaseConfig = {
   messagingSenderId: "7337345023",
   appId: "1:7337345023:web:155e74a6f607f42373b1ca",
 };
-export const galleryDomain = ""; // Domain induk dengan wildcard DNS dan TLS, misalnya atlas.example.com.
-
+const productionDomain = "kala.mamskie.dev";
+const host = globalThis.location?.hostname;
+export const galleryDomain = host === productionDomain || host?.endsWith("." + productionDomain)
+  ? productionDomain : "";
