@@ -1,3 +1,4 @@
+import { sanitize, validLocationDate } from "../lib/validation.mjs";
 import { database } from "../lib/store.mjs";
 import { activate } from "../lib/limits.mjs";
 import { randomUUID } from "node:crypto";
@@ -39,7 +40,7 @@ async function upload(request, params, uid, authorization) {
   }
   const region = params.get("region") || "";
   const date = params.get("date") || "";
-  if (region.length > 160 || !region.includes("/") || (date && !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
+  if (!validLocationDate(region, date)) {
     return error("Data daerah atau tanggal tidak valid.", 400);
   }
   if (Number(request.headers.get("content-length")) > maxBytes) return error("Foto maksimal 4 MB.", 413);
@@ -49,14 +50,18 @@ async function upload(request, params, uid, authorization) {
   const png = bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"));
   if (!webp && !png) return error("Gunakan foto WebP atau PNG.", 415);
 
+  let clean;
+  try { clean = await sanitize(bytes); }
+  catch { return error("Foto rusak atau melebihi 1600 piksel.",415); }
+  if (clean.length > maxBytes) return error("Foto maksimal 4 MB.",413);
   const reserved = await activate(database(), uid, null, true);
   if (reserved !== 200) return error("Batas 10 unggahan per hari atau 100 foto aktif.", reserved);
   const id = randomUUID();
   const created = Date.now();
-  const blob = await put(blobPath(uid, id), bytes, {
+  const blob = await put(blobPath(uid, id), clean, {
     access: "private",
     addRandomSuffix: false,
-    contentType: webp ? "image/webp" : "image/png",
+    contentType: "image/webp",
   });
   const status = await activate(database(), uid, id, {region, date, created});
   if (status !== 200) {

@@ -8,6 +8,7 @@
   "dependencies": {
     "@google-cloud/firestore": "^9.4.1",
     "@vercel/blob": "^2.9.0",
-    "jose": "^6.2.18"
+    "jose": "^6.2.18",
+    "sharp": "^0.35.6"
   }
 }

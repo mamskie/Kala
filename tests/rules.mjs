@@ -58,5 +58,14 @@ try {
   await assertSucceeds(updateDoc(doc(db("owner"),access),{status:"denied"}));
   await assertFails(ask());
   await assertSucceeds(updateDoc(doc(db("owner"),access),{status:"approved"}));
+  const owner = db("owner");
+  const fake = {region:"BANTEN/LEBAK",created:Date.now(),visibility:"public"};
+  await assertFails(setDoc(doc(owner,photos+"/fake"),fake));
+  await assertFails(setDoc(doc(owner,"profiles/owner/trashedPhotos/fake"),{...fake,deletedAt:serverTimestamp()}));
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(),photos+"/real"),fake));
+  const move = writeBatch(owner);
+  move.delete(doc(owner,photos+"/real"));
+  move.set(doc(owner,"profiles/owner/trashedPhotos/real"),{...fake,deletedAt:serverTimestamp()});
+  await assertSucceeds(move.commit());
   console.log("PASS access and moderation");
 } finally { await env.cleanup(); }
