@@ -1,5 +1,6 @@
 {
   "framework": null,
+  "crons": [{"path":"/api/cleanup","schedule":"15 2 * * *"}],
   "outputDirectory": "dist",
   "headers": [
     {

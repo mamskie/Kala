@@ -1,0 +1,12 @@
+{
+  "indexes": [],
+  "fieldOverrides": [{
+    "collectionGroup": "trashedPhotos",
+    "fieldPath": "deletedAt",
+    "indexes": [
+      {"order":"ASCENDING","queryScope":"COLLECTION_GROUP"},
+      {"order":"ASCENDING","queryScope":"COLLECTION"},
+      {"order":"DESCENDING","queryScope":"COLLECTION"}
+    ]
+  }]
+}

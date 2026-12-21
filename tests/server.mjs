@@ -33,3 +33,23 @@ test("daily slots and active limit including restore", async () => {
   await owner.collection("photos").doc("0").delete();
   assert.equal(await activate(db,uid,"old",null),200);
 });
+
+import { clean } from "../api/cleanup.mjs";
+test("trash retries Blob failure, skips active and recent, second run is empty", async () => {
+  const owner = db.doc("profiles/garbage");
+  const trash = owner.collection("trashedPhotos");
+  const old = {deletedAt:new Date(0)};
+  const id = "x".repeat(20), active = "y".repeat(20);
+  await trash.doc(id).set(old);
+  await trash.doc(active).set(old);
+  await owner.collection("photos").doc(active).set({});
+  await trash.doc("n".repeat(20)).set({deletedAt:new Date()});
+  assert.equal((await clean(db,async () => { throw Error(); })).failed,1);
+  assert.equal((await trash.doc(id).get()).exists,true);
+  const paths = [];
+  await clean(db,path => paths.push(path));
+  await clean(db,path => paths.push(path));
+  assert.deepEqual(paths,["memories/garbage/"+id]);
+  assert.equal((await trash.doc(id).get()).exists,false);
+  assert.equal((await trash.doc(active).get()).exists,true);
+});
