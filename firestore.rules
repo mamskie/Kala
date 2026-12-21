@@ -10,6 +10,7 @@ service cloud.firestore {
     }
     function approved(uid) {
       return request.auth != null
+        && exists(/databases/$(database)/documents/profiles/$(uid)/access/$(request.auth.uid))
         && get(/databases/$(database)/documents/profiles/$(uid)/access/$(request.auth.uid)).data.get('status', '') == 'approved';
     }
     function validSlug(slug) {

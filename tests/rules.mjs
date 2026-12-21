@@ -1,0 +1,45 @@
+// npm install --no-save firebase @firebase/rules-unit-testing
+// firebase emulators:exec --project demo-kala --only firestore 'node tests/rules.mjs'
+import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
+import { doc, getDoc, setDoc, writeBatch, collection, query, where, getDocs } from "firebase/firestore";
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+const env = await initializeTestEnvironment({projectId:"demo-kala", firestore:{rules:readFileSync("firestore.rules","utf8")}});
+const db = id => id ? env.authenticatedContext(id).firestore() : env.unauthenticatedContext().firestore();
+const stats = "gallerySocial/owner";
+const photos = "profiles/owner/photos";
+const ids = ["a".repeat(20),"b".repeat(20)];
+try {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async ctx => {
+    const put = (path,data) => setDoc(doc(ctx.firestore(),path),data);
+    await put("profiles/owner",{slug:"test"});
+    for (const status of ["approved","pending","denied"]) await put("profiles/owner/access/"+status,{status});
+    for (const visibility of ["public","private"]) await put(photos+"/"+visibility,{visibility});
+    await put(stats,{views:0,likes:0,comments:2,lastComment:ids[1]});
+    for (const id of ids) await put(stats+"/messages/"+id,{author:"author"});
+  });
+  for (const actor of [null,"missing","pending","denied","approved","owner"]) {
+    const client = db(actor);
+    const full = actor === "approved" || actor === "owner";
+    const pub = actor ? assertSucceeds : assertFails;
+    await pub(getDoc(doc(client,photos+"/public")));
+    await pub(getDocs(query(collection(client,photos),where("visibility","==","public"))));
+    await (full ? assertSucceeds : assertFails)(getDoc(doc(client,photos+"/private")));
+    await (full ? assertSucceeds : assertFails)(getDocs(collection(client,photos)));
+  }
+  function remove(actor, messages, comments) {
+    const client = db(actor), batch = writeBatch(client);
+    for (const id of messages) batch.delete(doc(client,stats+"/messages/"+id));
+    if (comments != null) batch.update(doc(client,stats),{comments,lastComment:messages[0] || ids[0]});
+    return batch.commit();
+  }
+  await assertFails(remove("other",[ids[0]],1));
+  await assertFails(remove("owner",ids,1));
+  await assertFails(remove("author",[ids[0]]));
+  await assertFails(remove("owner",[],1));
+  await assertSucceeds(remove("author",[ids[0]],1));
+  await assertSucceeds(remove("owner",[ids[1]],0));
+  assert.equal((await getDoc(doc(db("owner"),stats))).data().comments,0);
+  console.log("PASS access and moderation");
+} finally { await env.cleanup(); }
