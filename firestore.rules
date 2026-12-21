@@ -140,12 +140,7 @@ service cloud.firestore {
           && request.resource.data.deletedAt == request.time;
       }
     }
-    match /galleryMaps/{uid} {
-      allow get: if shared(uid);
-      allow create, update: if owner(uid)
-        && request.resource.data.keys().hasOnly(['regions'])
-        && request.resource.data.regions is list && request.resource.data.regions.size() <= 119;
-    }
+    // Legacy galleryMaps contain private locations. No client access.
     match /galleries/{slug} {
       allow get: if true;
       allow create, update: if validSlug(slug)

@@ -23,6 +23,7 @@ try {
     const client = db(actor);
     const full = actor === "approved" || actor === "owner";
     const pub = actor ? assertSucceeds : assertFails;
+    await assertFails(getDoc(doc(client,"galleryMaps/owner")));
     await pub(getDoc(doc(client,photos+"/public")));
     await pub(getDocs(query(collection(client,photos),where("visibility","==","public"))));
     await (full ? assertSucceeds : assertFails)(getDoc(doc(client,photos+"/private")));

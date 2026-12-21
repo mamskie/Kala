@@ -48,7 +48,6 @@ let trashRecords = [];
 let slugCheck = 0;
 let stopSocial;
 let stopOwnerRequests;
-let stopMapSync;
 let stopVisitorAccess;
 let stopVisitorPhotos;
 const guestMap = () => Boolean(publicSlug && !user);
@@ -671,14 +670,14 @@ $("slug").oninput = async () => {
   } catch { /* The transaction remains the final availability check. */ }
 };
 $("share").onclick = () => {
-  const marked = [...new Set(filteredPhotos().map(photo => photo.region))]
+  const marked = [...new Set(filteredPhotos().filter(photo => demo || photo.visibility === "public").map(photo => photo.region))]
     .filter(id => regions.has(id) && !regions.get(id).locked);
   const link = new URL("/", location.origin);
   link.searchParams.set("peta", "1");
   link.hash = encodeURIComponent(JSON.stringify(marked));
   $("mapShareLink").value = link.href;
   $("previewMap").href = link.href;
-  $("mapShareStatus").textContent = "Tautan menyimpan wilayah yang ditandai. Akses mengikuti izin situs.";
+  $("mapShareStatus").textContent = "Tautan hanya menyimpan wilayah foto publik. Akses mengikuti izin situs.";
   $("shareError").textContent = demo ? "Berbagi publik memerlukan Firebase dan hosting publik. Subdomain juga memerlukan domain induk."
     : !uid ? "Masuk dengan Google untuk menerbitkan galeri."
     : !galleryDomain ? "Tautan biasa tersedia. Subdomain menunggu konfigurasi domain induk." : "";
@@ -840,7 +839,6 @@ async function loadAccount(account) {
   user = account;
   uid = undefined;
   profile = undefined;
-  stopMapSync?.();
   watchOwnerAccess(null);
   connectSocial(null, null);
   records = [];
@@ -859,9 +857,6 @@ async function loadAccount(account) {
     profile = nextProfile;
     connectSocial(account, nextProfile?.slug ? uid : null);
     watchOwnerAccess(nextProfile?.slug ? uid : null);
-    stopMapSync = cloud.syncRegions(uid, () => {
-      if (generation === sessionId) message("Penanda peta gagal disinkronkan.");
-    });
     message("");
     render();
   } catch {
@@ -1013,6 +1008,20 @@ function watchOwnerAccess(owner) {
 
 function loadVisitor(account) {
   const generation = ++sessionId;
+  sharedRegions.clear();
+  if (!account && uid) {
+    fetch("/api/regions?gallery=" + encodeURIComponent(publicSlug), { cache: "no-store" })
+      .then(response => {
+        if (!response.ok) throw Error();
+        return response.json();
+      }).then(values => {
+        if (generation !== sessionId) return;
+        sharedRegions = new Set(values);
+        render();
+      }).catch(() => {
+        if (generation === sessionId) message("Penanda wilayah galeri gagal dimuat.");
+      });
+  }
   stopVisitorAccess?.();
   stopVisitorPhotos?.();
   user = account;
@@ -1138,10 +1147,6 @@ async function start() {
   if (!publicSlug) { cloud.subscribe(loadAccount); return; }
   uid = slugPattern.test(publicSlug) ? await cloud.gallery(publicSlug) : undefined;
   if (!uid) { message("Galeri ini tidak ditemukan atau sudah dijadikan privat."); return; }
-  cloud.watchRegions(uid, values => {
-    sharedRegions = new Set(values.filter(region => typeof region === "string"));
-    render();
-  }, () => message("Penanda wilayah galeri gagal dimuat."));
   cloud.subscribe(loadVisitor);
 }
 

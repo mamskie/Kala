@@ -13,7 +13,6 @@ export async function connect() {
   const slugRef = slug => db.doc(database, "galleries", slug);
   const photoList = uid => db.collection(database, "profiles", uid, "photos");
   const trashList = uid => db.collection(database, "profiles", uid, "trashedPhotos");
-  const mapRef = uid => db.doc(database, "galleryMaps", uid);
   const accessList = uid => db.collection(profileRef(uid), "access");
   const accessRef = (uid, viewer) => db.doc(accessList(uid), viewer);
 
@@ -35,23 +34,6 @@ export async function connect() {
     },
     async gallery(slug) {
       return (await db.getDoc(slugRef(slug))).data()?.uid;
-    },
-    watchRegions(uid, onRegions, onError) {
-      return db.onSnapshot(mapRef(uid), snapshot => onRegions(snapshot.data()?.regions || []), onError);
-    },
-    syncRegions(uid, onError) {
-      let previous;
-      return db.onSnapshot(photoList(uid), {includeMetadataChanges: true}, snapshot => {
-        if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
-        const regions = [...new Set(snapshot.docs.map(photo => photo.data().region))].sort().slice(0, 119);
-        const serialized = JSON.stringify(regions);
-        if (serialized === previous) return;
-        previous = serialized;
-        db.setDoc(mapRef(uid), {regions}).catch(error => {
-          if (previous === serialized) previous = undefined;
-          onError(error);
-        });
-      }, onError);
     },
     watchAccess: (uid, viewer, onAccess, onError) =>
       db.onSnapshot(accessRef(uid, viewer), {includeMetadataChanges: true}, snapshot => {
