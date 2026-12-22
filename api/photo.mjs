@@ -1,5 +1,6 @@
 import { sanitize, validLocationDate } from "../lib/validation.mjs";
 import { database } from "../lib/store.mjs";
+import { finishUpload } from "../lib/failed-upload.mjs";
 import { activate } from "../lib/limits.mjs";
 import { randomUUID } from "node:crypto";
 import { del, get, put } from "@vercel/blob";
@@ -63,11 +64,10 @@ async function upload(request, params, uid, authorization) {
     addRandomSuffix: false,
     contentType: "image/webp",
   });
-  const status = await activate(database(), uid, id, {region, date, created});
-  if (status !== 200) {
-    await del(blob.url);
-    return error("Album penuh.", status);
-  }
+  const status = await finishUpload(database(), uid, id,
+    () => activate(database(), uid, id, {region, date, created}),
+    () => del(blob.url));
+  if (status !== 200) return error(status === 409 ? "Album penuh." : "Gagal menyimpan foto.", status);
   return Response.json({ id, region, date, created }, { status: 201, headers: noCache });
 }
 
