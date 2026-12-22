@@ -38,6 +38,7 @@ const mapLabels = [
 ];
 const project = (lon, lat) => [(lon - 104.8) * 83, (-4.85 - lat) * 83];
 let records = [], selected, user, cloud, uid, profile, view = overview, renderId = 0;
+let galleryChecked = false;
 let sessionId = 0;
 let viewedPhoto;
 let viewerUrl;
@@ -1075,6 +1076,13 @@ function loadVisitor(account) {
   connectSocial(account, account ? uid : null, true);
   message("");
   render();
+  if (!uid) {
+    // Gallery slug not found/private: keep auth state visible (Keluar button)
+    // instead of leaving a successful login looking like a silent failure.
+    $("galleryAccess").hidden = $("shareGallery").hidden = true;
+    if (galleryChecked) message("Galeri ini tidak ditemukan atau sudah dijadikan privat.");
+    return;
+  }
   if (!account) {
     for (const url of photoUrls) URL.revokeObjectURL(url);
     photoUrls.clear();
@@ -1181,7 +1189,9 @@ async function start() {
   cloud = await connect();
   if (!publicSlug) { cloud.subscribe(loadAccount); return; }
   uid = slugPattern.test(publicSlug) ? await cloud.gallery(publicSlug) : undefined;
-  if (!uid) { message("Galeri ini tidak ditemukan atau sudah dijadikan privat."); return; }
+  galleryChecked = true;
+  // Subscribe even when the gallery is missing/private, otherwise a
+  // successful Google login on this host never reaches the UI.
   cloud.subscribe(loadVisitor);
 }
 
