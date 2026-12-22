@@ -1,7 +1,9 @@
 import { database } from "../lib/store.mjs";
 
 const reply = (regions, status = 200) => Response.json(regions, {
-  status, headers: { "Cache-Control": "private, no-store" },
+  status, headers: {
+    "Cache-Control": status === 200 ? "public, max-age=0, s-maxage=30, must-revalidate" : "private, no-store",
+  },
 });
 
 // Ignore legacy galleryMaps, which can include private regions.
@@ -18,13 +20,14 @@ export async function publicRegions(db, slug) {
   }, { readOnly: true });
 }
 
-export default {
-  async fetch(request) {
-    const slug = new URL(request.url).searchParams.get("gallery");
-    if (!slug || !/^[a-z0-9-]{3,30}$/.test(slug)) return reply([],404);
-    try {
-      const regions = await publicRegions(database(), slug);
-      return regions ? reply(regions) : reply([],404);
-    } catch { return reply([],503); }
-  },
-};
+export async function regionResponse(request, getDb = database) {
+  const url = new URL(request.url);
+  const slug = url.searchParams.get("gallery");
+  if (!slug || url.search !== "?gallery=" + slug || !/^[a-z0-9-]{3,30}$/.test(slug)) return reply([],404);
+  try {
+    const regions = await publicRegions(getDb(), slug);
+    return regions ? reply(regions) : reply([],404);
+  } catch { return reply([],503); }
+}
+
+export default { fetch: request => regionResponse(request) };
