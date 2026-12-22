@@ -1,14 +1,14 @@
 import { photoCache } from "./photo-cache.mjs";
 const downloads = photoCache();
 const cacheKey = photo => JSON.stringify([uid,photo.id,photo.visibility]);
-import { firebaseConfig, galleryDomain } from "./firebase-config.mjs";
+import { firebaseConfig, galleryDomain, gallerySuffix } from "./firebase-config.mjs";
 import { connect } from "./cloud.mjs";
 import { retention, memoryDay, memoryLabel, lastYearDay, validSlug } from "./memory.mjs";
 const $ = id => document.getElementById(id);
 const map = $("map");
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const hostSlug = galleryDomain && location.hostname.endsWith("." + galleryDomain)
-  ? location.hostname.slice(0, -(galleryDomain.length + 1)) : "";
+const hostSlug = galleryDomain && location.hostname.endsWith(gallerySuffix)
+  ? location.hostname.slice(0, -gallerySuffix.length) : "";
 const params = new URLSearchParams(location.search);
 const mapOnly = params.get("peta") === "1";
 const publicSlug = mapOnly ? "" : hostSlug || params.get("galeri");
@@ -669,7 +669,7 @@ function showLink() {
   $("slug").value = slug || "";
   $("copy").hidden = $("publicLink").hidden = $("unpublish").hidden = !slug;
   $("publicLink").value = slug ? (galleryDomain
-    ? "https://" + slug + "." + galleryDomain + "/"
+    ? "https://" + slug + gallerySuffix + "/"
     : location.origin + "/?galeri=" + encodeURIComponent(slug)) : "";
   $("publishButton").disabled = !uid || !cloud;
   previewLink();
@@ -678,7 +678,7 @@ function showLink() {
 function previewLink() {
   const draft = $("slug").value.trim();
   const name = validSlug(draft) ? draft : "nama-galeri";
-  $("linkPreview").textContent = name + "." + (galleryDomain || "domainmu.id") + (galleryDomain ? "" : " (contoh alamat)");
+  $("linkPreview").textContent = galleryDomain ? name + gallerySuffix : name + ".domainmu.id (contoh alamat)";
 }
 $("slug").oninput = async () => {
   previewLink();
