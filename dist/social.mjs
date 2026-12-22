@@ -31,14 +31,21 @@ export function gallerySocial(db, database, session) {
     view: uid => change(uid, "views", true),
     like: (uid, desired) => change(uid, "likes", desired),
     comment: (uid, text) => change(uid, "comments", true, text),
-    removeComment(uid, id) {
+    async removeComment(uid, id) {
       const message = db.doc(messages(uid), id);
-      return db.runTransaction(database, async tx => {
+      const remove = () => db.runTransaction(database, async tx => {
         if (!(await tx.get(message)).exists()) return;
         const totals = (await tx.get(stats(uid))).data();
         tx.delete(message);
         tx.update(stats(uid), { comments: totals.comments - 1, lastComment: id });
       });
+      try { await remove(); }
+      catch (error) {
+        // Rules may reject a stale counter before the SDK sees a conflict.
+        // Re-read both documents once. Rules still guard every write.
+        if (error.code !== "permission-denied") throw error;
+        await remove();
+      }
     },
     watch(uid, actor, render, onError) {
       const stop = [
